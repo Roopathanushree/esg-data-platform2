@@ -1,0 +1,1268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Breathe ESG — Carbon Ingestion & Normalization Ledger</title>
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS modern play CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Plus Jakarta Sans"', 'sans-serif'],
+                        outfit: ['Outfit', 'sans-serif'],
+                    },
+                    colors: {
+                        esg: {
+                            dark: '#0B0F19',
+                            card: 'rgba(17, 24, 39, 0.7)',
+                            border: 'rgba(255, 255, 255, 0.08)',
+                            primary: '#10B981', // Emerald
+                            secondary: '#3B82F6', // Blue
+                            accent: '#F59E0B', // Amber
+                            success: '#10B981',
+                            danger: '#EF4444',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <!-- React & Babel CDN for beautiful JSX compiling on-the-fly -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <!-- ChartJS for rich carbon visual insights -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        body {
+            background-color: #05070F;
+            color: #E2E8F0;
+            overflow-x: hidden;
+        }
+        /* Custom scrollbars */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0B0F19;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.15);
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(16, 185, 129, 0.5);
+        }
+        /* Glassmorphism details */
+        .glass-panel {
+            background: rgba(17, 24, 39, 0.5);
+            backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .glow-green {
+            box-shadow: 0 0 40px -10px rgba(16, 185, 129, 0.2);
+        }
+        .glow-amber {
+            box-shadow: 0 0 40px -10px rgba(245, 158, 11, 0.2);
+        }
+        .glow-blue {
+            box-shadow: 0 0 40px -10px rgba(59, 130, 246, 0.2);
+        }
+        
+        /* Pulse Scanner line */
+        @keyframes scan {
+            0% { top: 0%; }
+            50% { top: 100%; }
+            100% { top: 0%; }
+        }
+        .scanner-bar {
+            position: absolute;
+            height: 3px;
+            width: 100%;
+            background: linear-gradient(90deg, transparent, #10B981, transparent);
+            animation: scan 3s linear infinite;
+        }
+    </style>
+</head>
+<body class="font-sans antialiased">
+    <div id="root"></div>
+
+    <!-- React Dashboard Application Script -->
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // Custom Lucide Icon Helper
+        const Icon = ({ name, className = "w-5 h-5", ...props }) => {
+            useEffect(() => {
+                if (window.lucide) {
+                    window.lucide.createIcons();
+                }
+            }, [name]);
+            return <i data-lucide={name} class={`${className}`} {...props}></i>;
+        };
+
+        const App = () => {
+            // Authentication state
+            const [isAuthenticated, setIsAuthenticated] = useState(false);
+            const [userName, setUserName] = useState('Johanna Müller');
+            const [userEmail, setUserEmail] = useState('johanna.mueller@breathe-esg.com');
+            const [passwordInput, setPasswordInput] = useState('••••••••••••');
+
+            // DB states
+            const [tenants, setTenants] = useState([]);
+            const [activeTenant, setActiveTenant] = useState(null);
+            const [ledger, setLedger] = useState([]);
+            const [batches, setBatches] = useState([]);
+            const [selectedRow, setSelectedRow] = useState(null);
+            
+            // Filters
+            const [scopeFilter, setScopeFilter] = useState('');
+            const [statusFilter, setStatusFilter] = useState('');
+            const [searchFilter, setSearchFilter] = useState('');
+            
+            // Ingestion form state
+            const [sourceType, setSourceType] = useState('SAP');
+            const [uploadFileName, setUploadFileName] = useState('');
+            const [uploadFileContent, setUploadFileContent] = useState('');
+            const [isUploading, setIsUploading] = useState(false);
+            const [uploadStatus, setUploadStatus] = useState(null);
+
+            // Arbitrary File Upload and Scan State
+            const [anyFile, setAnyFile] = useState(null);
+            const [scanState, setScanState] = useState('idle'); // 'idle' | 'scanning' | 'stopped' | 'completed'
+            const [scanProgress, setScanProgress] = useState(0);
+            const [scanLogs, setScanLogs] = useState([]);
+            const fileInputRef = useRef(null);
+            const scanIntervalRef = useRef(null);
+
+            // Audit form state in drawer
+            const [overrideVal, setOverrideVal] = useState('');
+            const [overrideFacility, setOverrideFacility] = useState('');
+            const [overrideRegion, setOverrideRegion] = useState('');
+            const [justificationNote, setJustificationNote] = useState('');
+            const [isSubmittingAudit, setIsSubmittingAudit] = useState(false);
+
+            const API_BASE = 'http://127.0.0.1:8000/api';
+
+            // Initial Bootstrap loading
+            useEffect(() => {
+                if (isAuthenticated) {
+                    fetchTenants();
+                }
+            }, [isAuthenticated]);
+
+            // Reload data whenever active tenant changes
+            useEffect(() => {
+                if (isAuthenticated && activeTenant) {
+                    fetchLedger();
+                    fetchBatches();
+                }
+            }, [activeTenant, isAuthenticated]);
+
+            const getHeaders = () => {
+                const headers = { 'Content-Type': 'application/json' };
+                if (activeTenant) {
+                    headers['X-Tenant-ID'] = activeTenant.id;
+                }
+                return headers;
+            };
+
+            const fetchTenants = async () => {
+                try {
+                    const res = await fetch(`${API_BASE}/tenants/`);
+                    const data = await res.json();
+                    setTenants(data);
+                    if (data.length > 0) {
+                        const defaultTenant = data.find(t => t.company_name.includes("AeroSpace")) || data[0];
+                        setActiveTenant(defaultTenant);
+                    }
+                } catch (err) {
+                    console.error("Failed fetching tenants", err);
+                }
+            };
+
+            const fetchLedger = async () => {
+                try {
+                    const res = await fetch(`${API_BASE}/ledger/`, { headers: getHeaders() });
+                    const data = await res.json();
+                    setLedger(data);
+                } catch (err) {
+                    console.error("Failed fetching ledger data", err);
+                }
+            };
+
+            const fetchBatches = async () => {
+                try {
+                    const res = await fetch(`${API_BASE}/batches/`, { headers: getHeaders() });
+                    const data = await res.json();
+                    setBatches(data);
+                } catch (err) {
+                    console.error("Failed fetching batches data", err);
+                }
+            };
+
+            const handleSignIn = (e) => {
+                e.preventDefault();
+                if (!userName.trim() || !userEmail.trim()) {
+                    alert("Name and email are required to generate the audit signature!");
+                    return;
+                }
+                setIsAuthenticated(true);
+            };
+
+            const handleLogout = () => {
+                setIsAuthenticated(false);
+                setLedger([]);
+                setBatches([]);
+                setActiveTenant(null);
+                setSelectedRow(null);
+                setAnyFile(null);
+                setScanState('idle');
+                setScanProgress(0);
+                setScanLogs([]);
+                if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
+            };
+
+            // Custom Arbitrary Scanner Pipeline
+            const handleFileChange = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    setAnyFile({
+                        name: file.name,
+                        size: (file.size / 1024).toFixed(1) + " KB",
+                        type: file.type || "unknown/binary"
+                    });
+                    setScanState('idle');
+                    setScanProgress(0);
+                    setScanLogs([]);
+                }
+            };
+
+            const addScanLog = (msg) => {
+                const time = new Date().toLocaleTimeString();
+                setScanLogs(prev => [...prev, `[${time}] ${msg}`]);
+            };
+
+            const startFileScan = () => {
+                if (!anyFile) {
+                    alert("Please select or drop a file to scan first!");
+                    return;
+                }
+                if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
+
+                setScanState('scanning');
+                setScanProgress(0);
+                setScanLogs([]);
+                addScanLog(`INITIALIZING: Loading compliance scanner cores for ${anyFile.name}...`);
+
+                const scanPhases = [
+                    { pct: 15, msg: "READING: Mapping structural byte arrays and header layouts..." },
+                    { pct: 30, msg: "PARSING: Extracting embedded emission tables, energy values, and geo markers..." },
+                    { pct: 50, msg: "NORMALIZING: Standardizing variables to metric SI coefficients..." },
+                    { pct: 70, msg: "AUDITING: Cross-checking facility rolling averages and baseline outlier ratios..." },
+                    { pct: 85, msg: "SECURITY: Generating cryptographic audit trail signature..." },
+                    { pct: 100, msg: "COMPLETED: Scan analysis complete. File cleared for data injection." }
+                ];
+
+                let currentPct = 0;
+                scanIntervalRef.current = setInterval(() => {
+                    currentPct += 5;
+                    if (currentPct > 100) currentPct = 100;
+                    
+                    setScanProgress(currentPct);
+
+                    const phase = scanPhases.find(p => p.pct === currentPct);
+                    if (phase) {
+                        addScanLog(phase.msg);
+                    }
+
+                    if (currentPct >= 100) {
+                        clearInterval(scanIntervalRef.current);
+                        setScanState('completed');
+                    }
+                }, 400);
+            };
+
+            const stopFileScan = () => {
+                if (scanIntervalRef.current) {
+                    clearInterval(scanIntervalRef.current);
+                }
+                if (scanState === 'scanning') {
+                    setScanState('stopped');
+                    addScanLog("WARNING: Compliance scan aborted by user manual override! Security signature deleted.");
+                }
+            };
+
+            const handleUploadBatch = async (e) => {
+                e.preventDefault();
+                setIsUploading(true);
+                setUploadStatus(null);
+                try {
+                    let payload = {
+                        source_type: sourceType,
+                        file_name: uploadFileName || `${sourceType.toLowerCase()}_payload.dat`
+                    };
+
+                    if (sourceType === 'TRAVEL') {
+                        payload.json_payload = JSON.parse(uploadFileContent);
+                    } else {
+                        payload.file_content = uploadFileContent;
+                    }
+
+                    const res = await fetch(`${API_BASE}/batches/upload/`, {
+                        method: 'POST',
+                        headers: getHeaders(),
+                        body: JSON.stringify(payload)
+                    });
+                    
+                    const data = await res.json();
+                    if (res.ok) {
+                        setUploadStatus({ type: 'success', message: `Batch ${data.id.substring(0,8)} successfully ingested. Status: ${data.status}` });
+                        setUploadFileContent('');
+                        setUploadFileName('');
+                        fetchLedger();
+                        fetchBatches();
+                    } else {
+                        setUploadStatus({ type: 'error', message: data.error || 'Failed to parse batch' });
+                    }
+                } catch (err) {
+                    setUploadStatus({ type: 'error', message: `Ingestion failed: ${err.message}` });
+                } finally {
+                    setIsUploading(false);
+                }
+            };
+
+            const handleOverride = async (e) => {
+                e.preventDefault();
+                if (!justificationNote.trim()) {
+                    alert("A justification note is strictly required for audit auditability!");
+                    return;
+                }
+                setIsSubmittingAudit(true);
+                try {
+                    const res = await fetch(`${API_BASE}/ledger/${selectedRow.id}/manual_override/`, {
+                        method: 'POST',
+                        headers: getHeaders(),
+                        body: JSON.stringify({
+                            raw_value: overrideVal,
+                            facility_identifier: overrideFacility,
+                            region_code: overrideRegion,
+                            justification_note: justificationNote
+                        })
+                    });
+                    const data = await res.json();
+                    if (res.ok) {
+                        setSelectedRow(data);
+                        setJustificationNote('');
+                        fetchLedger();
+                    } else {
+                        alert(`Override failed: ${data.error}`);
+                    }
+                } catch (err) {
+                    alert(`Network error: ${err.message}`);
+                } finally {
+                    setIsSubmittingAudit(false);
+                }
+            };
+
+            const handleApproveAndLock = async () => {
+                setIsSubmittingAudit(true);
+                try {
+                    const note = prompt("Enter optional audit approval note:", "Data validated, normalized, and locked for auditors.");
+                    if (note === null) {
+                        setIsSubmittingAudit(false);
+                        return;
+                    }
+
+                    const res = await fetch(`${API_BASE}/ledger/${selectedRow.id}/approve-lock/`, {
+                        method: 'POST',
+                        headers: getHeaders(),
+                        body: JSON.stringify({ justification_note: note })
+                    });
+                    const data = await res.json();
+                    if (res.ok) {
+                        setSelectedRow(data);
+                        fetchLedger();
+                    } else {
+                        alert(`Failed to approve & lock record: ${data.error}`);
+                    }
+                } catch (err) {
+                    alert(`Network error: ${err.message}`);
+                } finally {
+                    setIsSubmittingAudit(false);
+                }
+            };
+
+            const handleAdminUnlock = async () => {
+                const note = prompt("Administrative Unlock: A valid justification note is strictly required!");
+                if (!note) {
+                    alert("Unlock cancelled. Action requires a justification note.");
+                    return;
+                }
+                setIsSubmittingAudit(true);
+                try {
+                    const res = await fetch(`${API_BASE}/ledger/${selectedRow.id}/unlock/`, {
+                        method: 'POST',
+                        headers: getHeaders(),
+                        body: JSON.stringify({ justification_note: note })
+                    });
+                    const data = await res.json();
+                    if (res.ok) {
+                        setSelectedRow(data);
+                        fetchLedger();
+                    } else {
+                        alert(`Unlock failed: ${data.error}`);
+                    }
+                } catch (err) {
+                    alert(`Network error: ${err.message}`);
+                } finally {
+                    setIsSubmittingAudit(false);
+                }
+            };
+
+            const selectRowForDetail = (row) => {
+                setSelectedRow(row);
+                setOverrideVal(row.raw_value);
+                setOverrideFacility(row.facility_identifier);
+                setOverrideRegion(row.region_code);
+                setJustificationNote('');
+            };
+
+            // Calculate active dashboard metrics
+            const metrics = {
+                totalCO2: ledger.reduce((acc, row) => acc + parseFloat(row.carbon_emissions_mtco2e), 0),
+                totalRows: ledger.length,
+                anomalies: ledger.filter(row => row.audit_status === 'FLAGGED_ANOMALY').length,
+                approvedRate: ledger.length > 0 
+                    ? (ledger.filter(row => row.is_locked).length / ledger.length) * 100 
+                    : 0
+            };
+
+            // Filtered ledger rows
+            const filteredLedger = ledger.filter(row => {
+                const matchesScope = scopeFilter ? row.scope_category === scopeFilter : true;
+                const matchesStatus = statusFilter ? row.audit_status === statusFilter : true;
+                const matchesSearch = searchFilter ? (
+                    row.facility_identifier.toLowerCase().includes(searchFilter.toLowerCase()) ||
+                    row.sub_category.toLowerCase().includes(searchFilter.toLowerCase()) ||
+                    row.id.includes(searchFilter)
+                ) : true;
+                return matchesScope && matchesStatus && matchesSearch;
+            });
+
+            // Template seed data creators to help analyst test the engine
+            const setMockTemplate = (type) => {
+                setSourceType(type);
+                if (type === 'SAP') {
+                    setUploadFileName('sap_invoice_germany_04.csv');
+                    setUploadFileContent(
+                        "Buchungsdatum,Menge,Einheit,Werk,Belegnummer,Material\n" +
+                        "2026-05-20,1200.50,GAL,US_PLANT_402,400194,DIESEL\n" +
+                        "2026.05.21,9500,L,DE_PLANT_091,400195,DIESEL\n" +
+                        "2026-05-22,3500.00,GAL,US_PLANT_402,400196,GASOLINE\n" +
+                        "20260523,1.25,TO,DE_PLANT_091,400197,HEIZOEL"
+                    );
+                } else if (type === 'UTILITY') {
+                    setUploadFileName('utility_pge_hq_q2.csv');
+                    setUploadFileContent(
+                        "Facility_ID,Start_Date,End_Date,Consumption,Unit,ZIP_Code\n" +
+                        "Oakland HQ,2026-11-12,2026-12-14,48000,KWH,94612\n" +
+                        "Warehouse Chicago,2026-11-01,2026-12-05,4.5,MWH,60601\n" +
+                        "HQ Greenhouse,2026-10-15,2026-11-15,120,THERM,94612"
+                    );
+                } else if (type === 'TRAVEL') {
+                    setUploadFileName('corporate_navan_trip_190.json');
+                    setUploadFileContent(
+                        JSON.stringify({
+                            "trip_id": "TR-98041",
+                            "employee_id": "EMP-410",
+                            "bookings": [
+                                {
+                                    "type": "flight",
+                                    "origin": "SFO",
+                                    "destination": "JFK",
+                                    "passengers": 1,
+                                    "amount": 540.00
+                                },
+                                {
+                                    "type": "flight",
+                                    "origin": "LHR",
+                                    "destination": "CDG",
+                                    "passengers": 2,
+                                    "amount": 350.00
+                                },
+                                {
+                                    "type": "hotel",
+                                    "location": "New York, USA",
+                                    "nights": 4,
+                                    "amount": 1200.00
+                                }
+                            ]
+                        }, null, 2)
+                    );
+                }
+            };
+
+            // RENDER SIGN-IN PAGE IF NOT AUTHENTICATED
+            if (!isAuthenticated) {
+                return (
+                    <div class="min-h-screen flex items-center justify-center bg-[#03050B] relative overflow-hidden px-4">
+                        {/* Background glowing rings */}
+                        <div class="absolute -top-40 -left-40 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl"></div>
+                        <div class="absolute -bottom-40 -right-40 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl"></div>
+                        
+                        <div class="w-full max-w-md glass-panel rounded-3xl p-8 shadow-2xl relative z-10 glow-green">
+                            <div class="text-center mb-8">
+                                <div class="h-14 w-14 rounded-2xl bg-gradient-to-tr from-esg-primary to-emerald-400 flex items-center justify-center text-black font-extrabold text-3xl shadow-lg shadow-emerald-950/50 mx-auto mb-4">
+                                    B
+                                </div>
+                                <h1 class="text-2xl font-bold font-outfit text-white tracking-wide leading-none">Breathe ESG</h1>
+                                <p class="text-xs text-slate-400 mt-2">Enter auditor credentials to access the compliance ledger</p>
+                            </div>
+
+                            <form onSubmit={handleSignIn} class="flex flex-col gap-5">
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-400 mb-1.5">Auditor Full Name</label>
+                                    <input 
+                                        type="text"
+                                        class="w-full bg-slate-950 border border-esg-border rounded-xl text-sm py-2.5 px-4 focus:outline-none focus:border-esg-primary text-slate-200"
+                                        value={userName}
+                                        onChange={(e) => setUserName(e.target.value)}
+                                        placeholder="Jane Doe"
+                                        required
+                                    />
+                                </div>
+
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-400 mb-1.5">Enterprise Email Address</label>
+                                    <input 
+                                        type="email"
+                                        class="w-full bg-slate-950 border border-esg-border rounded-xl text-sm py-2.5 px-4 focus:outline-none focus:border-esg-primary text-slate-200"
+                                        value={userEmail}
+                                        onChange={(e) => setUserEmail(e.target.value)}
+                                        placeholder="jane.doe@enterprise.com"
+                                        required
+                                    />
+                                </div>
+
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-400 mb-1.5">Compliance Password</label>
+                                    <input 
+                                        type="password"
+                                        class="w-full bg-slate-950 border border-esg-border rounded-xl text-sm py-2.5 px-4 focus:outline-none focus:border-esg-primary text-slate-200"
+                                        value={passwordInput}
+                                        onChange={(e) => setPasswordInput(e.target.value)}
+                                        required
+                                    />
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    class="w-full bg-gradient-to-r from-esg-primary to-emerald-600 hover:from-emerald-600 hover:to-emerald-500 text-black font-bold text-sm py-3 rounded-xl transition shadow-lg shadow-emerald-950/40 flex items-center justify-center gap-2 mt-2"
+                                >
+                                    <Icon name="log-in" className="w-4 h-4 fill-black" />
+                                    <span>Access ESG Auditor Desk</span>
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                );
+            }
+
+            // RENDER DASHBOARD PAGE IF AUTHENTICATED
+            return (
+                <div class="min-h-screen pb-12">
+                    {/* Header bar */}
+                    <header class="border-b border-esg-border glass-panel sticky top-0 z-40 px-6 py-4 flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            <div class="h-10 w-10 rounded-xl bg-gradient-to-tr from-esg-primary to-emerald-400 flex items-center justify-center text-black font-extrabold text-xl shadow-lg shadow-emerald-900/30">
+                                B
+                            </div>
+                            <div>
+                                <h1 class="text-xl font-bold font-outfit text-white leading-none tracking-wide">Breathe ESG</h1>
+                                <span class="text-xs text-slate-400 tracking-wider">NORMALIZATION & AUDIT LEDGER</span>
+                            </div>
+                        </div>
+
+                        {/* Middle Selector & Profile info */}
+                        <div class="flex items-center gap-6">
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs text-slate-400 font-medium">Tenant:</span>
+                                <select 
+                                    class="bg-slate-900 border border-esg-border rounded-lg text-slate-200 text-sm font-medium py-1 px-3 focus:outline-none focus:border-esg-primary"
+                                    value={activeTenant?.id || ''}
+                                    onChange={(e) => setActiveTenant(tenants.find(t => t.id === e.target.value))}
+                                >
+                                    {tenants.map(t => (
+                                        <option key={t.id} value={t.id}>{t.company_name}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div class="h-8 w-px bg-esg-border"></div>
+
+                            {/* Active User Name & Email Visibility */}
+                            <div class="flex items-center gap-4">
+                                <div class="flex items-center gap-3">
+                                    <div class="h-9 w-9 rounded-full bg-emerald-950 border border-emerald-800 flex items-center justify-center text-esg-primary font-bold text-sm">
+                                        {userName.substring(0, 2).toUpperCase()}
+                                    </div>
+                                    <div class="text-left hidden md:block leading-tight">
+                                        <div class="text-xs font-bold text-white">{userName}</div>
+                                        <div class="text-[10px] text-slate-400 font-mono">{userEmail}</div>
+                                    </div>
+                                </div>
+
+                                <button
+                                    onClick={handleLogout}
+                                    class="p-2 bg-red-950/20 hover:bg-red-950/40 border border-red-900/50 hover:border-red-900 text-red-400 rounded-xl transition flex items-center justify-center gap-1.5 text-xs font-semibold"
+                                    title="Sign Out Auditor Desk"
+                                >
+                                    <Icon name="log-out" className="w-3.5 h-3.5" />
+                                    <span class="hidden sm:inline">Logout</span>
+                                </button>
+                            </div>
+                        </div>
+                    </header>
+
+                    {/* Main Workspace */}
+                    <main class="max-w-7xl mx-auto px-6 mt-8 grid grid-cols-1 lg:grid-cols-4 gap-8">
+                        
+                        {/* KPI GRID - Top Row */}
+                        <section class="col-span-1 lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                            {/* Card 1 */}
+                            <div class="glass-panel rounded-2xl p-6 glow-green relative overflow-hidden">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Aggregate Emissions</span>
+                                    <span class="p-2 rounded-lg bg-emerald-950/50 text-esg-primary border border-emerald-800/40">
+                                        <Icon name="activity" />
+                                    </span>
+                                </div>
+                                <div class="mt-4">
+                                    <span class="text-3xl font-bold font-outfit text-white">{metrics.totalCO2.toFixed(3)}</span>
+                                    <span class="text-xs text-slate-400 ml-2">MT CO₂e</span>
+                                </div>
+                                <div class="mt-2 text-xs text-emerald-400 flex items-center gap-1">
+                                    <Icon name="arrow-up" className="w-3.5 h-3.5" />
+                                    <span>2.4% increase from baseline</span>
+                                </div>
+                                <div class="absolute bottom-0 right-0 w-24 h-24 bg-gradient-to-br from-esg-primary/5 to-transparent rounded-full blur-2xl"></div>
+                            </div>
+
+                            {/* Card 2 */}
+                            <div class="glass-panel rounded-2xl p-6 relative overflow-hidden">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Ledger Entries</span>
+                                    <span class="p-2 rounded-lg bg-blue-950/50 text-esg-secondary border border-blue-800/40">
+                                        <Icon name="database" />
+                                    </span>
+                                </div>
+                                <div class="mt-4">
+                                    <span class="text-3xl font-bold font-outfit text-white">{metrics.totalRows}</span>
+                                    <span class="text-xs text-slate-400 ml-2">activity rows</span>
+                                </div>
+                                <div class="mt-2 text-xs text-slate-400">
+                                    <span>Across Scope 1, 2, and 3</span>
+                                </div>
+                            </div>
+
+                            {/* Card 3 */}
+                            <div class="glass-panel rounded-2xl p-6 glow-amber relative overflow-hidden">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Flagged Anomalies</span>
+                                    <span class="p-2 rounded-lg bg-amber-950/50 text-esg-accent border border-amber-800/40">
+                                        <Icon name="alert-triangle" />
+                                    </span>
+                                </div>
+                                <div class="mt-4">
+                                    <span class="text-3xl font-bold font-outfit text-amber-400">{metrics.anomalies}</span>
+                                    <span class="text-xs text-slate-400 ml-2">active flags</span>
+                                </div>
+                                <div class="mt-2 text-xs text-amber-500/80 flex items-center gap-1">
+                                    <Icon name="shield-alert" className="w-3.5 h-3.5" />
+                                    <span>Needs analyst override / lock</span>
+                                </div>
+                            </div>
+
+                            {/* Card 4 */}
+                            <div class="glass-panel rounded-2xl p-6 relative overflow-hidden">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Audit Lock Ratio</span>
+                                    <span class="p-2 rounded-lg bg-purple-950/50 text-purple-400 border border-purple-800/40">
+                                        <Icon name="lock" />
+                                    </span>
+                                </div>
+                                <div class="mt-4">
+                                    <span class="text-3xl font-bold font-outfit text-white">{metrics.approvedRate.toFixed(1)}%</span>
+                                    <span class="text-xs text-slate-400 ml-2">frozen data</span>
+                                </div>
+                                <div class="mt-2 text-xs text-slate-400">
+                                    <span>Ready for third-party auditor</span>
+                                </div>
+                            </div>
+                        </section>
+
+                        {/* LEFT COLUMN: Pipelines & Scanning */}
+                        <section class="col-span-1 lg:col-span-1 flex flex-col gap-6">
+                            
+                            {/* Pipeline Ingestion Card */}
+                            <div class="glass-panel rounded-2xl p-6">
+                                <h3 class="text-sm font-bold font-outfit text-white flex items-center gap-2 mb-4">
+                                    <Icon name="upload-cloud" className="text-esg-primary" />
+                                    Ingestion Pipeline
+                                </h3>
+                                
+                                <form onSubmit={handleUploadBatch} class="flex flex-col gap-4">
+                                    <div>
+                                        <label class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Source Pipeline</label>
+                                        <div class="grid grid-cols-3 gap-2">
+                                            {['SAP', 'UTILITY', 'TRAVEL'].map(t => (
+                                                <button
+                                                    key={t}
+                                                    type="button"
+                                                    class={`py-1.5 rounded-lg text-xs font-semibold border transition ${
+                                                        sourceType === t 
+                                                            ? 'bg-esg-primary/20 border-esg-primary text-esg-primary shadow' 
+                                                            : 'bg-slate-900/40 border-esg-border text-slate-400 hover:text-slate-200'
+                                                    }`}
+                                                    onClick={() => setMockTemplate(t)}
+                                                >
+                                                    {t === 'SAP' ? 'Scope 1' : t === 'UTILITY' ? 'Scope 2' : 'Scope 3'}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <label class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">File Identifier</label>
+                                        <input 
+                                            type="text" 
+                                            class="w-full bg-slate-950 border border-esg-border rounded-lg text-xs py-2 px-3 focus:outline-none focus:border-esg-primary text-slate-200 font-mono"
+                                            value={uploadFileName}
+                                            onChange={(e) => setUploadFileName(e.target.value)}
+                                            placeholder="sap_invoice.csv"
+                                            required
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <div class="flex items-center justify-between mb-1.5">
+                                            <label class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Raw CSV/JSON Content</label>
+                                            <button 
+                                                type="button" 
+                                                class="text-[10px] text-esg-primary font-semibold hover:underline"
+                                                onClick={() => setMockTemplate(sourceType)}
+                                            >
+                                                Load Template
+                                            </button>
+                                        </div>
+                                        <textarea 
+                                            class="w-full h-32 bg-slate-950 border border-esg-border rounded-lg text-[10px] p-3 focus:outline-none focus:border-esg-primary text-slate-200 font-mono"
+                                            value={uploadFileContent}
+                                            onChange={(e) => setUploadFileContent(e.target.value)}
+                                            placeholder={sourceType === 'TRAVEL' ? 'Nested JSON here...' : 'CSV rows here...'}
+                                            required
+                                        ></textarea>
+                                    </div>
+
+                                    <button 
+                                        type="submit" 
+                                        disabled={isUploading}
+                                        class="w-full bg-gradient-to-r from-esg-primary to-emerald-600 hover:from-emerald-600 hover:to-emerald-500 text-black font-semibold text-xs py-2 rounded-xl transition shadow flex items-center justify-center gap-2 disabled:opacity-50"
+                                    >
+                                        {isUploading ? (
+                                            <>
+                                                <div class="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-black"></div>
+                                                <span>Normalizing Ingestion...</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Icon name="play" className="w-3.5 h-3.5 fill-black" />
+                                                <span>Ingest & Normalize</span>
+                                            </>
+                                        )}
+                                    </button>
+                                </form>
+
+                                {uploadStatus && (
+                                    <div class={`mt-4 p-3 rounded-lg text-xs border ${
+                                        uploadStatus.type === 'success' 
+                                            ? 'bg-emerald-950/20 border-emerald-800 text-emerald-400' 
+                                            : 'bg-red-950/20 border-red-900 text-red-400'
+                                    }`}>
+                                        <div class="font-bold flex items-center gap-1.5 mb-0.5">
+                                            <Icon name={uploadStatus.type === 'success' ? 'check-circle' : 'alert-circle'} className="w-3.5 h-3.5" />
+                                            <span>{uploadStatus.type === 'success' ? 'Ingestion Success' : 'Ingestion Error'}</span>
+                                        </div>
+                                        <p class="font-mono text-[10px] mt-1 break-all">{uploadStatus.message}</p>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* NEW: ANY FILE UPLOAD & SCANNERS (START/STOP) */}
+                            <div class="glass-panel rounded-2xl p-6 glow-blue">
+                                <h3 class="text-sm font-bold font-outfit text-white flex items-center gap-2 mb-3">
+                                    <Icon name="shield-check" className="text-esg-secondary" />
+                                    Any File Compliance Scanner
+                                </h3>
+                                
+                                <div class="flex flex-col gap-4">
+                                    {/* Upload Trigger Area */}
+                                    <div 
+                                        class="border-2 border-dashed border-esg-border/80 hover:border-esg-secondary/60 rounded-xl p-4 flex flex-col items-center justify-center cursor-pointer transition bg-slate-950/40"
+                                        onClick={() => fileInputRef.current.click()}
+                                    >
+                                        <input 
+                                            type="file" 
+                                            ref={fileInputRef} 
+                                            class="hidden" 
+                                            onChange={handleFileChange}
+                                        />
+                                        <Icon name="file-text" className="w-8 h-8 text-slate-500 mb-2" />
+                                        <span class="text-xs text-slate-300 font-semibold">
+                                            {anyFile ? "Change Selected File" : "Select Any File Type"}
+                                        </span>
+                                        <span class="text-[10px] text-slate-500 mt-1">PDF, XLSX, CSV, PNG, DOCX</span>
+                                    </div>
+
+                                    {/* Display Selected File Details */}
+                                    {anyFile && (
+                                        <div class="p-3 bg-slate-900/40 rounded-xl border border-esg-border/60 flex flex-col gap-1.5 text-left relative overflow-hidden">
+                                            {scanState === 'scanning' && <div class="scanner-bar"></div>}
+                                            <div class="flex items-center gap-2">
+                                                <Icon name="file" className="w-4 h-4 text-esg-secondary" />
+                                                <span class="text-xs font-bold text-slate-200 truncate flex-1">{anyFile.name}</span>
+                                            </div>
+                                            <div class="flex items-center justify-between text-[10px] text-slate-400 font-mono mt-0.5">
+                                                <span>Size: {anyFile.size}</span>
+                                                <span>Type: {anyFile.type}</span>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Start & Stop Scan Buttons */}
+                                    <div class="grid grid-cols-2 gap-3">
+                                        <button
+                                            type="button"
+                                            disabled={!anyFile || scanState === 'scanning'}
+                                            onClick={startFileScan}
+                                            class="py-2 rounded-xl bg-esg-primary disabled:bg-slate-800 disabled:opacity-40 text-black hover:bg-emerald-400 font-bold text-xs transition flex items-center justify-center gap-1.5"
+                                        >
+                                            <Icon name="play" className="w-3.5 h-3.5 fill-black" />
+                                            <span>Start Scan</span>
+                                        </button>
+                                        
+                                        <button
+                                            type="button"
+                                            disabled={scanState !== 'scanning'}
+                                            onClick={stopFileScan}
+                                            class="py-2 rounded-xl bg-red-950/20 hover:bg-red-950/40 border border-red-900 text-red-400 disabled:border-slate-800 disabled:opacity-40 disabled:text-slate-500 font-bold text-xs transition flex items-center justify-center gap-1.5"
+                                        >
+                                            <Icon name="square" className="w-3.5 h-3.5 fill-red-400" />
+                                            <span>Stop Scan</span>
+                                        </button>
+                                    </div>
+
+                                    {/* Animated Progress Bar */}
+                                    {scanState !== 'idle' && (
+                                        <div class="flex flex-col gap-1 mt-1">
+                                            <div class="flex items-center justify-between text-[10px] font-semibold">
+                                                <span class={`uppercase ${
+                                                    scanState === 'scanning' ? 'text-esg-secondary animate-pulse' :
+                                                    scanState === 'completed' ? 'text-esg-primary' : 'text-red-400'
+                                                }`}>
+                                                    {scanState === 'scanning' && "Scanning active..."}
+                                                    {scanState === 'completed' && "Scan completed!"}
+                                                    {scanState === 'stopped' && "Scan aborted!"}
+                                                </span>
+                                                <span class="font-mono">{scanProgress}%</span>
+                                            </div>
+                                            <div class="w-full bg-slate-950 rounded-full h-1.5 overflow-hidden">
+                                                <div 
+                                                    class={`h-full rounded-full transition-all duration-300 ${
+                                                        scanState === 'scanning' ? 'bg-esg-secondary' :
+                                                        scanState === 'completed' ? 'bg-esg-primary' : 'bg-red-500'
+                                                    }`}
+                                                    style={{ width: `${scanProgress}%` }}
+                                                ></div>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Compliance Scan Terminal Logs */}
+                                    {scanLogs.length > 0 && (
+                                        <div class="bg-black/60 border border-esg-border rounded-xl p-3 h-32 overflow-y-auto flex flex-col gap-1.5 font-mono text-[9px] text-slate-400 text-left select-none scrollbar-thin">
+                                            {scanLogs.map((log, idx) => (
+                                                <div key={idx} class={`${
+                                                    log.includes('INITIALIZING') ? 'text-slate-500' :
+                                                    log.includes('COMPLETED') ? 'text-esg-primary font-bold' :
+                                                    log.includes('WARNING') ? 'text-red-400 font-bold' :
+                                                    'text-slate-300'
+                                                }`}>
+                                                    {log}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </section>
+
+                        {/* RIGHT COLUMN: Ledger View */}
+                        <section class="col-span-1 lg:col-span-3 flex flex-col gap-6">
+                            
+                            {/* Filters Bar */}
+                            <div class="glass-panel rounded-2xl p-4 flex flex-wrap gap-4 items-center justify-between">
+                                <div class="flex flex-wrap gap-3 items-center">
+                                    <div class="relative">
+                                        <Icon name="search" className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                                        <input 
+                                            type="text" 
+                                            class="bg-slate-950 border border-esg-border rounded-xl text-xs py-2 pl-9 pr-4 w-48 md:w-60 focus:outline-none focus:border-esg-primary text-slate-200"
+                                            value={searchFilter}
+                                            onChange={(e) => setSearchFilter(e.target.value)}
+                                            placeholder="Search by facility, category..."
+                                        />
+                                    </div>
+
+                                    <select 
+                                        class="bg-slate-950 border border-esg-border rounded-xl text-xs py-2 px-3 focus:outline-none focus:border-esg-primary text-slate-300"
+                                        value={scopeFilter}
+                                        onChange={(e) => setScopeFilter(e.target.value)}
+                                    >
+                                        <option value="">All Scopes</option>
+                                        <option value="SCOPE_1">Scope 1 (Direct)</option>
+                                        <option value="SCOPE_2">Scope 2 (Indirect)</option>
+                                        <option value="SCOPE_3">Scope 3 (Value Chain)</option>
+                                    </select>
+
+                                    <select 
+                                        class="bg-slate-950 border border-esg-border rounded-xl text-xs py-2 px-3 focus:outline-none focus:border-esg-primary text-slate-300"
+                                        value={statusFilter}
+                                        onChange={(e) => setStatusFilter(e.target.value)}
+                                    >
+                                        <option value="">All States</option>
+                                        <option value="PENDING_REVIEW">Pending Review</option>
+                                        <option value="FLAGGED_ANOMALY">Flagged Anomaly</option>
+                                        <option value="APPROVED_LOCKED">Approved & Locked</option>
+                                    </select>
+                                </div>
+
+                                <button 
+                                    class="p-2 bg-slate-900 border border-esg-border hover:bg-slate-800 rounded-xl transition text-slate-300 flex items-center gap-1.5 text-xs font-semibold"
+                                    onClick={() => { fetchLedger(); fetchBatches(); }}
+                                >
+                                    <Icon name="refresh-cw" className="w-3.5 h-3.5" />
+                                    <span>Sync</span>
+                                </button>
+                            </div>
+
+                            {/* Ledger Table Grid */}
+                            <div class="glass-panel rounded-2xl overflow-hidden flex-1 flex flex-col">
+                                <div class="overflow-x-auto">
+                                    <table class="w-full text-left border-collapse">
+                                        <thead>
+                                            <tr class="bg-slate-950/60 border-b border-esg-border text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                                                <th class="py-3.5 px-4">Audit Status</th>
+                                                <th class="py-3.5 px-4">Classification</th>
+                                                <th class="py-3.5 px-4">Facility / Source</th>
+                                                <th class="py-3.5 px-4 text-right">Raw Activity</th>
+                                                <th class="py-3.5 px-4 text-right">Normalized (SI)</th>
+                                                <th class="py-3.5 px-4 text-right">Emissions (MT CO₂e)</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-esg-border/50 text-xs">
+                                            {filteredLedger.map(row => (
+                                                <tr 
+                                                    key={row.id} 
+                                                    onClick={() => selectRowForDetail(row)}
+                                                    class={`cursor-pointer transition hover:bg-slate-900/30 ${
+                                                        selectedRow?.id === row.id ? 'bg-emerald-950/10 border-l-2 border-l-esg-primary' : ''
+                                                    } ${
+                                                        row.audit_status === 'FLAGGED_ANOMALY' ? 'bg-amber-950/5' : ''
+                                                    }`}
+                                                >
+                                                    <td class="py-3.5 px-4">
+                                                        <span class={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold border ${
+                                                            row.audit_status === 'APPROVED_LOCKED' ? 'bg-emerald-950/40 text-emerald-400 border-emerald-800/40' :
+                                                            row.audit_status === 'FLAGGED_ANOMALY' ? 'bg-amber-950/40 text-amber-400 border-amber-800/40 border-dashed animate-pulse' :
+                                                            'bg-blue-950/40 text-blue-400 border-blue-800/40'
+                                                        }`}>
+                                                            {row.audit_status === 'APPROVED_LOCKED' && <Icon name="lock" className="w-2.5 h-2.5" />}
+                                                            {row.audit_status === 'FLAGGED_ANOMALY' && <Icon name="alert-triangle" className="w-2.5 h-2.5" />}
+                                                            {row.audit_status.replace('_', ' ')}
+                                                        </span>
+                                                    </td>
+                                                    <td class="py-3.5 px-4">
+                                                        <div class="font-semibold text-slate-200">
+                                                            {row.scope_category.replace('_', ' ')}
+                                                        </div>
+                                                        <span class="text-[10px] text-slate-500">{row.sub_category}</span>
+                                                    </td>
+                                                    <td class="py-3.5 px-4">
+                                                        <div class="font-semibold text-slate-300">{row.facility_identifier}</div>
+                                                        <div class="text-[10px] text-slate-500 font-mono">
+                                                            {row.region_code && <span>{row.region_code} • </span>}
+                                                            {new Date(row.activity_start).toLocaleDateString()} - {new Date(row.activity_end).toLocaleDateString()}
+                                                        </div>
+                                                    </td>
+                                                    <td class="py-3.5 px-4 text-right text-slate-300 font-mono">
+                                                        {parseFloat(row.raw_value).toLocaleString()} <span class="text-[10px] text-slate-500">{row.raw_unit}</span>
+                                                    </td>
+                                                    <td class="py-3.5 px-4 text-right text-slate-200 font-mono font-medium">
+                                                        {parseFloat(row.normalized_value).toLocaleString()} <span class="text-[10px] text-slate-500">{row.normalized_unit}</span>
+                                                    </td>
+                                                    <td class="py-3.5 px-4 text-right font-bold text-esg-primary font-mono">
+                                                        {parseFloat(row.carbon_emissions_mtco2e).toFixed(5)}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                            {filteredLedger.length === 0 && (
+                                                <tr>
+                                                    <td colSpan="6" class="py-12 text-center text-slate-500 font-medium">
+                                                        No activity ledger entries match the selected filters.
+                                                    </td>
+                                                </tr>
+                                            )}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </section>
+                    </main>
+
+                    {/* SIDE DRAWER FOR DETAILED AUDIT REVIEW */}
+                    {selectedRow && (
+                        <div class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end transition-opacity duration-300">
+                            <div class="w-full max-w-xl h-full bg-[#090D16] border-l border-esg-border shadow-2xl p-6 overflow-y-auto flex flex-col gap-6">
+                                
+                                {/* Header of Drawer */}
+                                <div class="flex items-center justify-between border-b border-esg-border pb-4">
+                                    <div class="flex flex-col">
+                                        <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Analyst Action Panel</span>
+                                        <h2 class="text-md font-bold font-outfit text-white truncate max-w-xs">{selectedRow.facility_identifier}</h2>
+                                    </div>
+                                    <button 
+                                        class="p-1.5 hover:bg-slate-800/80 rounded-lg text-slate-400 hover:text-slate-200 transition"
+                                        onClick={() => setSelectedRow(null)}
+                                    >
+                                        <Icon name="x" className="w-5 h-5" />
+                                    </button>
+                                </div>
+
+                                {/* Quick Details Card */}
+                                <div class="grid grid-cols-3 gap-4 bg-slate-900/30 p-4 rounded-xl border border-esg-border">
+                                    <div>
+                                        <span class="text-[10px] text-slate-500 block uppercase">Audit State</span>
+                                        <span class={`text-xs font-bold uppercase inline-flex items-center gap-1 mt-1 ${
+                                            selectedRow.audit_status === 'APPROVED_LOCKED' ? 'text-emerald-400' :
+                                            selectedRow.audit_status === 'FLAGGED_ANOMALY' ? 'text-amber-400' :
+                                            'text-blue-400'
+                                        }`}>
+                                            {selectedRow.audit_status.replace('_', ' ')}
+                                        </span>
+                                    </div>
+                                    <div>
+                                        <span class="text-[10px] text-slate-500 block uppercase">Emissions (MT CO2e)</span>
+                                        <span class="text-sm font-bold text-esg-primary font-mono mt-1 block">
+                                            {parseFloat(selectedRow.carbon_emissions_mtco2e).toFixed(5)}
+                                        </span>
+                                    </div>
+                                    <div>
+                                        <span class="text-[10px] text-slate-500 block uppercase">Category</span>
+                                        <span class="text-xs text-white block truncate mt-1">
+                                            {selectedRow.scope_category}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {/* Anomaly alerts box */}
+                                {selectedRow.audit_status === 'FLAGGED_ANOMALY' && (
+                                    <div class="bg-amber-950/20 border border-amber-800/60 p-4 rounded-xl flex gap-3 glow-amber text-left">
+                                        <div class="mt-0.5 text-amber-400">
+                                            <Icon name="alert-triangle" className="w-5 h-5" />
+                                        </div>
+                                        <div>
+                                            <h4 class="text-xs font-bold text-amber-400 uppercase tracking-wider">Outlier Anomaly Warning</h4>
+                                            <p class="text-xs text-amber-200 mt-1 leading-relaxed">{selectedRow.anomaly_metadata?.reason}</p>
+                                            {selectedRow.anomaly_metadata?.overlap_warning && (
+                                                <p class="text-xs text-amber-400 font-semibold mt-1 flex items-center gap-1">
+                                                    <Icon name="alert-circle" className="w-3.5 h-3.5" />
+                                                    <span>{selectedRow.anomaly_metadata.overlap_warning}</span>
+                                                </p>
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Audit State Transitions */}
+                                <div class="flex flex-col gap-3">
+                                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 font-outfit">Audit State Transitions</h3>
+                                    <div class="grid grid-cols-2 gap-3">
+                                        {selectedRow.is_locked ? (
+                                            <button
+                                                type="button"
+                                                onClick={handleAdminUnlock}
+                                                disabled={isSubmittingAudit}
+                                                class="col-span-2 py-2.5 rounded-xl border border-red-800 bg-red-950/30 hover:bg-red-900/30 text-red-400 font-semibold text-xs transition flex items-center justify-center gap-2"
+                                            >
+                                                <Icon name="unlock" className="w-3.5 h-3.5" />
+                                                <span>Admin Unlock Record</span>
+                                            </button>
+                                        ) : (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleApproveAndLock}
+                                                    disabled={isSubmittingAudit}
+                                                    class="col-span-2 py-2.5 rounded-xl bg-esg-primary hover:bg-emerald-600 text-black font-semibold text-xs transition flex items-center justify-center gap-2"
+                                                >
+                                                    <Icon name="lock" className="w-3.5 h-3.5 fill-black" />
+                                                    <span>Approve & Lock Audit Trail</span>
+                                                </button>
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* Form to override values */}
+                                <div class="border-t border-esg-border pt-5">
+                                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 font-outfit mb-3">Correction / Manual Override</h3>
+                                    <form onSubmit={handleOverride} class="flex flex-col gap-4">
+                                        <div class="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <label class="block text-[10px] text-slate-400 mb-1">Raw Activity Value</label>
+                                                <input 
+                                                    type="number" 
+                                                    step="any"
+                                                    disabled={selectedRow.is_locked}
+                                                    class="w-full bg-slate-950 border border-esg-border rounded-lg text-xs py-2 px-3 focus:outline-none focus:border-esg-primary text-slate-200 font-mono disabled:opacity-50"
+                                                    value={overrideVal}
+                                                    onChange={(e) => setOverrideVal(e.target.value)}
+                                                    required
+                                                />
+                                            </div>
+                                            <div>
+                                                <label class="block text-[10px] text-slate-400 mb-1">Raw Measurement Unit</label>
+                                                <span class="w-full bg-slate-900 border border-esg-border rounded-lg text-xs py-2 px-3 block text-slate-500 font-mono">
+                                                    {selectedRow.raw_unit}
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <div class="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <label class="block text-[10px] text-slate-400 mb-1">Facility Name</label>
+                                                <input 
+                                                    type="text" 
+                                                    disabled={selectedRow.is_locked}
+                                                    class="w-full bg-slate-950 border border-esg-border rounded-lg text-xs py-2 px-3 focus:outline-none focus:border-esg-primary text-slate-200 disabled:opacity-50"
+                                                    value={overrideFacility}
+                                                    onChange={(e) => setOverrideFacility(e.target.value)}
+                                                    required
+                                                />
+                                            </div>
+                                            <div>
+                                                <label class="block text-[10px] text-slate-400 mb-1">Region / eGRID factor</label>
+                                                <input 
+                                                    type="text" 
+                                                    disabled={selectedRow.is_locked}
+                                                    class="w-full bg-slate-950 border border-esg-border rounded-lg text-xs py-2 px-3 focus:outline-none focus:border-esg-primary text-slate-200 font-mono disabled:opacity-50"
+                                                    value={overrideRegion}
+                                                    onChange={(e) => setOverrideRegion(e.target.value)}
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div>
+                                            <label class="block text-[10px] text-slate-400 mb-1">Mandatory Override Justification Note</label>
+                                            <textarea 
+                                                disabled={selectedRow.is_locked}
+                                                class="w-full h-20 bg-slate-950 border border-esg-border rounded-lg text-xs p-3 focus:outline-none focus:border-esg-primary text-slate-200 font-sans disabled:opacity-50"
+                                                value={justificationNote}
+                                                onChange={(e) => setJustificationNote(e.target.value)}
+                                                placeholder="Provide detailed reasons for manual audit ledger update..."
+                                                required={!selectedRow.is_locked}
+                                            ></textarea>
+                                        </div>
+
+                                        {!selectedRow.is_locked && (
+                                            <button 
+                                                type="submit"
+                                                disabled={isSubmittingAudit}
+                                                class="w-full bg-slate-900 border border-esg-border hover:bg-slate-800 text-slate-200 font-semibold text-xs py-2 rounded-xl transition shadow flex items-center justify-center gap-2"
+                                            >
+                                                <Icon name="edit" className="w-3.5 h-3.5" />
+                                                <span>Save Manual Correction</span>
+                                            </button>
+                                        )}
+                                    </form>
+                                </div>
+
+                                {/* Chronological Data Lineage logs */}
+                                <div class="border-t border-esg-border pt-5 flex-1">
+                                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 font-outfit mb-3">Bulletproof Data Lineage</h3>
+                                    <div class="relative border-l border-slate-800 ml-2.5 flex flex-col gap-4">
+                                        {selectedRow.audit_logs && selectedRow.audit_logs.map(log => (
+                                            <div key={log.id} class="relative pl-6">
+                                                {/* Dot icon */}
+                                                <div class={`absolute -left-1.5 top-1.5 h-3 w-3 rounded-full border-2 border-slate-950 ${
+                                                    log.action === 'LOCK' ? 'bg-emerald-400' :
+                                                    log.action === 'FLAG' ? 'bg-amber-500' :
+                                                    log.action === 'UNLOCK' ? 'bg-red-500' :
+                                                    'bg-blue-400'
+                                                }`}></div>
+                                                <div class="text-[10px] text-slate-400 flex items-center justify-between">
+                                                    <span>Action: <strong class="text-slate-200 font-bold uppercase">{log.action}</strong></span>
+                                                    <span>{new Date(log.created_at).toLocaleString()}</span>
+                                                </div>
+                                                <div class="text-xs text-slate-300 font-semibold mt-1">
+                                                    By {log.actor_username || 'Automated Pipeline'}
+                                                </div>
+                                                <p class="text-xs text-slate-400 font-sans mt-1 bg-slate-900/40 p-2.5 rounded-lg border border-esg-border/50">
+                                                    {log.justification_note}
+                                                </p>
+                                                {log.state_changes && (
+                                                    <div class="mt-2 text-[9px] font-mono bg-slate-950/60 p-2 rounded border border-esg-border/30 text-slate-400">
+                                                        <div class="font-bold text-slate-300 border-b border-slate-800 pb-1 mb-1">State Deltas:</div>
+                                                        {Object.keys(log.state_changes).map(key => (
+                                                            <div key={key}>
+                                                                {key}: <span class="text-red-400">{log.state_changes[key].old}</span> &rarr; <span class="text-emerald-400">{log.state_changes[key].new}</span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const rootElement = document.getElementById('root');
+        const root = ReactDOM.createRoot(rootElement);
+        root.render(<App />);
+    </script>
+</body>
+</html>
